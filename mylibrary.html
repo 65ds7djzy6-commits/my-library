@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="My Library" />
+  <meta name="theme-color" content="#0E0E0E" />
+  <title>My Library</title>
+
+  <!-- PWA manifest inline -->
+  <script>
+    const manifest = {
+      name: "My Library",
+      short_name: "Library",
+      start_url: ".",
+      display: "standalone",
+      background_color: "#0E0E0E",
+      theme_color: "#0E0E0E",
+      icons: [{
+        src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' fill='%230E0E0E'/%3E%3Ctext x='96' y='130' font-size='100' text-anchor='middle'%3E📚%3C/text%3E%3C/svg%3E",
+        sizes: "192x192",
+        type: "image/svg+xml"
+      }]
+    };
+    const blob = new Blob([JSON.stringify(manifest)], {type: 'application/json'});
+    const manifestURL = URL.createObjectURL(blob);
+    document.addEventListener('DOMContentLoaded', () => {
+      const link = document.createElement('link');
+      link.rel = 'manifest';
+      link.href = manifestURL;
+      document.head.appendChild(link);
+    });
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: #0E0E0E; }
+    body { -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #333; border-radius: 2px; }
+    #root { min-height: 100vh; }
+    input, select, textarea, button { font-family: inherit; }
+    /* Safe area for notched phones */
+    .safe-top { padding-top: env(safe-area-inset-top, 0px); }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
+
+// ─── Storage (localStorage for standalone PWA) ────────────────────────────────
+function loadData(key) {
+  try {
+    const v = localStorage.getItem(key);
+    return v ? JSON.parse(v) : null;
+  } catch { return null; }
+}
+function saveData(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+const GENRES = [
+  "Fiction","Non-Fiction","History","Science","Biography",
+  "Philosophy","Mystery","Fantasy","Poetry","Essays","Other"
+];
+const SPINE_COLORS = [
+  "#2D4A3E","#7B3F2D","#1E3A5F","#4A2D6B","#5C3D1E",
+  "#2D5C4A","#6B2D3F","#3D5C2D","#4A3D2D","#2D3D5C"
+];
+function genreColor(genre) {
+  const idx = GENRES.indexOf(genre) % SPINE_COLORS.length;
+  return SPINE_COLORS[Math.max(0, idx)];
+}
+const EMPTY_BOOK = { title:"", author:"", genre:"Fiction", year:"", notes:"" };
+const EMPTY_REVIEW = { rating:0, body:"" };
+
+// ─── Components ───────────────────────────────────────────────────────────────
+function Stars({ value, onChange }) {
+  return (
+    <div style={{ display:"flex", gap:4 }}>
+      {[1,2,3,4,5].map(n => (
+        <span key={n} onClick={() => onChange && onChange(n)} style={{
+          fontSize:24, cursor: onChange ? "pointer" : "default",
+          color: n <= value ? "#C9942A" : "#3a3a3a", transition:"color 0.15s"
+        }}>★</span>
+      ))}
+    </div>
+  );
+}
+
+function GenreChip({ genre, active, onClick }) {
+  const color = genreColor(genre);
+  return (
+    <button onClick={onClick} style={{
+      padding:"5px 13px", borderRadius:20,
+      border: active ? `2px solid ${color}` : "2px solid #2a2a2a",
+      background: active ? color : "transparent",
+      color: active ? "#F5F0E8" : "#888",
+      fontSize:12, fontFamily:"'DM Sans',sans-serif",
+      cursor:"pointer", fontWeight: active ? 600 : 400,
+      transition:"all 0.15s", letterSpacing:"0.03em"
+    }}>{genre}</button>
+  );
+}
+
+function BookSpine({ book, onClick, selected }) {
+  const color = genreColor(book.genre);
+  return (
+    <div onClick={onClick} title={`${book.title} — ${book.author}`} style={{
+      width:28, minHeight:120, maxHeight:180,
+      background:color, borderRadius:"3px 3px 2px 2px",
+      cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center",
+      boxShadow: selected ? `0 0 0 2px #C9942A,2px 4px 12px rgba(0,0,0,0.5)` : "1px 2px 6px rgba(0,0,0,0.4)",
+      transform: selected ? "translateY(-8px) scale(1.05)" : "translateY(0)",
+      transition:"all 0.2s ease", flexShrink:0
+    }}>
+      <span style={{
+        writingMode:"vertical-rl", textOrientation:"mixed",
+        transform:"rotate(180deg)", fontSize:10,
+        color:"rgba(255,255,255,0.85)", fontFamily:"'DM Sans',sans-serif",
+        fontWeight:600, padding:"8px 0", overflow:"hidden",
+        maxHeight:160, letterSpacing:"0.04em",
+        whiteSpace:"nowrap", textOverflow:"ellipsis"
+      }}>{book.title}</span>
+    </div>
+  );
+}
+
+function Modal({ title, onClose, children }) {
+  return (
+    <div style={{
+      position:"fixed", inset:0, background:"rgba(0,0,0,0.8)",
+      display:"flex", alignItems:"flex-end", justifyContent:"center",
+      zIndex:100, padding:"0 0 env(safe-area-inset-bottom,0px)"
+    }} onClick={e => e.target === e.currentTarget && onClose()}>
+      <div style={{
+        background:"#1A1A1A", borderRadius:"16px 16px 0 0", padding:"24px 20px 32px",
+        width:"100%", maxWidth:520, maxHeight:"90vh",
+        overflowY:"auto", border:"1px solid #2a2a2a",
+        boxShadow:"0 -16px 48px rgba(0,0,0,0.8)"
+      }}>
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:20 }}>
+          <span style={{ fontFamily:"'Playfair Display',serif", fontSize:18, color:"#F5F0E8" }}>{title}</span>
+          <button onClick={onClose} style={{ background:"none", border:"none", color:"#666", fontSize:22, cursor:"pointer", lineHeight:1 }}>✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+const inputStyle = {
+  width:"100%", background:"#111", border:"1px solid #333",
+  borderRadius:8, padding:"10px 12px", color:"#F5F0E8",
+  fontFamily:"'DM Sans',sans-serif", fontSize:15,
+  outline:"none", boxSizing:"border-box", resize:"vertical"
+};
+const labelStyle = {
+  display:"block", fontSize:11, color:"#888", marginBottom:5,
+  letterSpacing:"0.08em", textTransform:"uppercase", fontFamily:"'DM Sans',sans-serif"
+};
+
+function Field({ label, value, onChange, placeholder, as }) {
+  return (
+    <div style={{ marginBottom:14 }}>
+      {label && <label style={labelStyle}>{label}</label>}
+      {as === "textarea"
+        ? <textarea value={value} onChange={onChange} placeholder={placeholder} style={{ ...inputStyle, minHeight:90 }} />
+        : <input value={value} onChange={onChange} placeholder={placeholder} style={inputStyle} />
+      }
+    </div>
+  );
+}
+
+function Sel({ label, value, onChange, options }) {
+  return (
+    <div style={{ marginBottom:14 }}>
+      {label && <label style={labelStyle}>{label}</label>}
+      <select value={value} onChange={onChange} style={{ ...inputStyle, resize:"none" }}>
+        {options.map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function Btn({ children, onClick, variant="primary", disabled, style: extra }) {
+  const base = {
+    padding:"11px 18px", borderRadius:9, border:"none",
+    fontFamily:"'DM Sans',sans-serif", fontWeight:600,
+    fontSize:14, cursor: disabled ? "not-allowed" : "pointer",
+    opacity: disabled ? 0.45 : 1, transition:"all 0.15s",
+    letterSpacing:"0.02em", WebkitTapHighlightColor:"transparent"
+  };
+  const variants = {
+    primary:   { background:"#C9942A", color:"#111" },
+    secondary: { background:"#222", color:"#ccc" },
+    ghost:     { background:"transparent", color:"#888", border:"1px solid #333" },
+    danger:    { background:"#3D1515", color:"#F5A0A0", border:"1px solid #5C1E1E" },
+  };
+  return (
+    <button onClick={onClick} disabled={disabled} style={{ ...base, ...variants[variant], ...extra }}>
+      {children}
+    </button>
+  );
+}
+
+// ─── App ──────────────────────────────────────────────────────────────────────
+function App() {
+  const [tab, setTab]                   = useState("shelf");
+  const [read, setRead]                 = useState([]);
+  const [toRead, setToRead]             = useState([]);
+  const [selected, setSelected]         = useState(null);
+  const [showAddRead, setShowAddRead]   = useState(false);
+  const [showAddToRead, setShowAddToRead] = useState(false);
+  const [showReview, setShowReview]     = useState(false);
+  const [filterGenre, setFilterGenre]   = useState("All");
+  const [aiLoading, setAiLoading]       = useState(false);
+  const [formRead, setFormRead]         = useState(EMPTY_BOOK);
+  const [formToRead, setFormToRead]     = useState(EMPTY_BOOK);
+  const [reviewDraft, setReviewDraft]   = useState(EMPTY_REVIEW);
+  const [toast, setToast]               = useState(null);
+
+  useEffect(() => {
+    const r = loadData("shelf:read");
+    const t = loadData("shelf:toread");
+    if (r) setRead(r);
+    if (t) setToRead(t);
+  }, []);
+
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2500);
+  };
+
+  const persistRead = useCallback((next) => {
+    setRead(next); saveData("shelf:read", next);
+  }, []);
+  const persistToRead = useCallback((next) => {
+    setToRead(next); saveData("shelf:toread", next);
+  }, []);
+
+  function addReadBook() {
+    if (!formRead.title.trim()) return;
+    persistRead([...read, { ...formRead, id: Date.now(), review: null }]);
+    setFormRead(EMPTY_BOOK); setShowAddRead(false);
+    showToast("Added to your shelf");
+  }
+  function addToRead() {
+    if (!formToRead.title.trim()) return;
+    persistToRead([...toRead, { ...formToRead, id: Date.now() }]);
+    setFormToRead(EMPTY_BOOK); setShowAddToRead(false);
+    showToast("Added to your list");
+  }
+  function moveToShelf(book) {
+    persistToRead(toRead.filter(b => b.id !== book.id));
+    persistRead([...read, { ...book, id: Date.now(), review: null }]);
+    showToast(`"${book.title}" moved to your shelf`);
+  }
+  function deleteRead(id) {
+    persistRead(read.filter(b => b.id !== id));
+    setSelected(null); showToast("Removed");
+  }
+  function deleteToRead(id) {
+    persistToRead(toRead.filter(b => b.id !== id));
+    showToast("Removed");
+  }
+  function saveReview() {
+    persistRead(read.map(b => b.id === selected ? { ...b, review: reviewDraft } : b));
+    setShowReview(false); showToast("Review saved");
+  }
+
+  async function sparkReview() {
+    const book = read.find(b => b.id === selected);
+    if (!book) return;
+    setAiLoading(true);
+    try {
+      const prompt = `I read "${book.title}" by ${book.author} (${book.genre}${book.year ? ", "+book.year : ""}).${book.notes ? " My notes: "+book.notes : ""} ${reviewDraft.body ? "Draft so far: "+reviewDraft.body : ""}
+
+Write a thoughtful, personal 2–3 paragraph review as if I wrote it myself. First person. Specific about themes, writing style, impact. Avoid generic praise. Under 200 words.`;
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method:"POST",
+        headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({
+          model:"claude-sonnet-4-20250514",
+          max_tokens:1000,
+          messages:[{ role:"user", content:prompt }]
+        })
+      });
+      const data = await res.json();
+      const text = data.content?.find(c => c.type==="text")?.text || "";
+      setReviewDraft(r => ({ ...r, body:text }));
+    } catch { showToast("Couldn't reach AI — check connection"); }
+    setAiLoading(false);
+  }
+
+  const genreStats = () => {
+    const counts = {};
+    GENRES.forEach(g => { counts[g] = { read:0, toRead:0 }; });
+    read.forEach(b => { if (counts[b.genre]) counts[b.genre].read++; });
+    toRead.forEach(b => { if (counts[b.genre]) counts[b.genre].toRead++; });
+    return counts;
+  };
+  const nextGenreSuggestion = () => {
+    const stats = genreStats();
+    const active = GENRES.filter(g => stats[g].read > 0 || stats[g].toRead > 0);
+    if (!active.length) return null;
+    return [...active].sort((a,b) =>
+      (stats[b].toRead - stats[b].read) - (stats[a].toRead - stats[a].read)
+    )[0];
+  };
+
+  const selectedBook = read.find(b => b.id === selected);
+  const filteredRead = filterGenre === "All" ? read : read.filter(b => b.genre === filterGenre);
+  const usedGenres   = [...new Set(read.map(b => b.genre))];
+  const suggestion   = nextGenreSuggestion();
+
+  const tabSt = (t) => ({
+    padding:"10px 18px", background:"none", border:"none",
+    borderBottom: tab===t ? "2px solid #C9942A" : "2px solid transparent",
+    color: tab===t ? "#F5F0E8" : "#555",
+    fontFamily:"'DM Sans',sans-serif", fontWeight: tab===t ? 600 : 400,
+    fontSize:12, cursor:"pointer", letterSpacing:"0.06em",
+    transition:"all 0.15s", textTransform:"uppercase",
+    WebkitTapHighlightColor:"transparent"
+  });
+
+  return (
+    <div style={{ background:"#0E0E0E", minHeight:"100vh", color:"#F5F0E8", fontFamily:"'DM Sans',sans-serif" }}>
+
+      {/* Header */}
+      <div style={{ borderBottom:"1px solid #1a1a1a", padding:`${20 + 'env(safe-area-inset-top,0px)'} 20px 0`, background:"#0E0E0E", position:"sticky", top:0, zIndex:50 }}>
+        <div style={{ paddingTop:"env(safe-area-inset-top,0px)" }}>
+          <h1 style={{ fontFamily:"'Playfair Display',serif", fontSize:24, fontWeight:400, letterSpacing:"-0.01em", marginBottom:2 }}>My Library</h1>
+          <p style={{ color:"#444", fontSize:11, letterSpacing:"0.05em", marginBottom:14 }}>{read.length} read · {toRead.length} waiting</p>
+          <div style={{ display:"flex" }}>
+            <button style={tabSt("shelf")} onClick={() => setTab("shelf")}>Shelf</button>
+            <button style={tabSt("toread")} onClick={() => setTab("toread")}>To Read</button>
+            <button style={tabSt("rotation")} onClick={() => setTab("rotation")}>Rotation</button>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ padding:"20px 16px", maxWidth:600, margin:"0 auto" }}>
+
+        {/* ── SHELF ── */}
+        {tab === "shelf" && (
+          <div>
+            {read.length > 0 && (
+              <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginBottom:20 }}>
+                <GenreChip genre="All" active={filterGenre==="All"} onClick={() => setFilterGenre("All")} />
+                {usedGenres.map(g => <GenreChip key={g} genre={g} active={filterGenre===g} onClick={() => setFilterGenre(g)} />)}
+              </div>
+            )}
+
+            {filteredRead.length > 0 ? (
+              <div style={{ background:"#141414", borderRadius:12, padding:"16px 16px 0", marginBottom:20, border:"1px solid #1e1e1e" }}>
+                <div style={{ display:"flex", gap:6, alignItems:"flex-end", minHeight:130, flexWrap:"wrap", borderBottom:"3px solid #222", paddingBottom:0 }}>
+                  {filteredRead.map(b => (
+                    <BookSpine key={b.id} book={b} selected={selected===b.id}
+                      onClick={() => {
+                        if (selected===b.id) { setSelected(null); return; }
+                        setSelected(b.id);
+                        setReviewDraft(b.review || EMPTY_REVIEW);
+                      }}
+                    />
+                  ))}
+                </div>
+                <p style={{ fontSize:10, color:"#333", textAlign:"center", padding:"6px 0", letterSpacing:"0.06em", textTransform:"uppercase" }}>tap a spine</p>
+              </div>
+            ) : (
+              <div style={{ border:"1px dashed #1e1e1e", borderRadius:12, padding:40, textAlign:"center", marginBottom:20 }}>
+                <div style={{ fontSize:40, marginBottom:12 }}>📚</div>
+                <p style={{ color:"#444", fontSize:14 }}>Your shelf is empty.</p>
+                <p style={{ color:"#333", fontSize:12, marginTop:4 }}>Add a book you've read to get started.</p>
+              </div>
+            )}
+
+            {selectedBook && (
+              <div style={{
+                background:"#141414", border:`1px solid ${genreColor(selectedBook.genre)}33`,
+                borderRadius:12, padding:18, marginBottom:20
+              }}>
+                <div style={{ fontSize:10, color:genreColor(selectedBook.genre), textTransform:"uppercase", letterSpacing:"0.1em", marginBottom:4, fontWeight:600 }}>
+                  {selectedBook.genre}{selectedBook.year ? ` · ${selectedBook.year}` : ""}
+                </div>
+                <div style={{ fontFamily:"'Playfair Display',serif", fontSize:19, marginBottom:2 }}>{selectedBook.title}</div>
+                <div style={{ color:"#777", fontSize:13, marginBottom:12 }}>{selectedBook.author}</div>
+                {selectedBook.review ? (
+                  <div>
+                    <Stars value={selectedBook.review.rating} />
+                    {selectedBook.review.body && (
+                      <p style={{ fontSize:13, color:"#999", marginTop:8, lineHeight:1.65, whiteSpace:"pre-wrap" }}>
+                        {selectedBook.review.body.slice(0,220)}{selectedBook.review.body.length>220?"…":""}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p style={{ fontSize:12, color:"#444", fontStyle:"italic" }}>No review yet.</p>
+                )}
+                <div style={{ display:"flex", gap:8, marginTop:14, flexWrap:"wrap" }}>
+                  <Btn onClick={() => setShowReview(true)} variant="primary">
+                    {selectedBook.review ? "Edit review" : "Write review"}
+                  </Btn>
+                  <Btn onClick={() => deleteRead(selectedBook.id)} variant="danger">Remove</Btn>
+                </div>
+              </div>
+            )}
+
+            <Btn onClick={() => setShowAddRead(true)} variant="secondary" style={{ width:"100%" }}>
+              + Add a book I've read
+            </Btn>
+          </div>
+        )}
+
+        {/* ── TO READ ── */}
+        {tab === "toread" && (
+          <div>
+            {toRead.length === 0 ? (
+              <div style={{ border:"1px dashed #1e1e1e", borderRadius:12, padding:40, textAlign:"center", marginBottom:20 }}>
+                <div style={{ fontSize:40, marginBottom:12 }}>🔖</div>
+                <p style={{ color:"#444", fontSize:14 }}>Nothing queued yet.</p>
+              </div>
+            ) : (
+              <div style={{ display:"flex", flexDirection:"column", gap:10, marginBottom:20 }}>
+                {toRead.map(b => (
+                  <div key={b.id} style={{
+                    background:"#141414", border:"1px solid #1e1e1e",
+                    borderRadius:10, padding:"14px 14px",
+                    display:"flex", alignItems:"center", gap:12
+                  }}>
+                    <div style={{ width:10, height:10, borderRadius:"50%", background:genreColor(b.genre), flexShrink:0 }} />
+                    <div style={{ flex:1, minWidth:0 }}>
+                      <div style={{ fontFamily:"'Playfair Display',serif", fontSize:15, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{b.title}</div>
+                      <div style={{ fontSize:12, color:"#555", marginTop:2 }}>{b.author || "—"} · {b.genre}</div>
+                    </div>
+                    <div style={{ display:"flex", gap:6, flexShrink:0 }}>
+                      <Btn onClick={() => moveToShelf(b)} variant="ghost" style={{ fontSize:12, padding:"7px 10px" }}>✓</Btn>
+                      <Btn onClick={() => deleteToRead(b.id)} variant="danger" style={{ fontSize:12, padding:"7px 10px" }}>✕</Btn>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <Btn onClick={() => setShowAddToRead(true)} variant="secondary" style={{ width:"100%" }}>
+              + Add to list
+            </Btn>
+          </div>
+        )}
+
+        {/* ── ROTATION ── */}
+        {tab === "rotation" && (
+          <div>
+            {suggestion && (
+              <div style={{
+                background:`${genreColor(suggestion)}15`,
+                border:`1px solid ${genreColor(suggestion)}40`,
+                borderRadius:12, padding:18, marginBottom:20
+              }}>
+                <div style={{ fontSize:10, color:genreColor(suggestion), textTransform:"uppercase", letterSpacing:"0.1em", fontWeight:600, marginBottom:6 }}>Next up</div>
+                <div style={{ fontFamily:"'Playfair Display',serif", fontSize:20, marginBottom:4 }}>Read a {suggestion} book next</div>
+                <div style={{ fontSize:13, color:"#777" }}>
+                  {(() => {
+                    const s = genreStats();
+                    const waiting = toRead.filter(b => b.genre===suggestion);
+                    return waiting.length > 0
+                      ? `You have ${waiting.length} waiting: "${waiting[0].title}"`
+                      : `${s[suggestion].read} read, none queued — add one.`;
+                  })()}
+                </div>
+              </div>
+            )}
+            <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(140px,1fr))", gap:10 }}>
+              {GENRES.map(g => {
+                const s = genreStats();
+                if (!s[g].read && !s[g].toRead) return null;
+                return (
+                  <div key={g} style={{ background:"#141414", border:"1px solid #1e1e1e", borderRadius:10, padding:14 }}>
+                    <div style={{ width:8, height:8, borderRadius:"50%", background:genreColor(g), marginBottom:8 }} />
+                    <div style={{ fontSize:13, fontWeight:600, marginBottom:6 }}>{g}</div>
+                    <div style={{ fontSize:12, color:"#555" }}><span style={{ color:"#F5F0E8" }}>{s[g].read}</span> read</div>
+                    <div style={{ fontSize:12, color:"#555" }}><span style={{ color:"#C9942A" }}>{s[g].toRead}</span> waiting</div>
+                  </div>
+                );
+              })}
+            </div>
+            {!read.length && !toRead.length && (
+              <div style={{ textAlign:"center", padding:48, color:"#444" }}>Add books to see your rotation.</div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ── MODALS ── */}
+      {showAddRead && (
+        <Modal title="Add a book I've read" onClose={() => setShowAddRead(false)}>
+          <Field label="Title" value={formRead.title} onChange={e => setFormRead(f=>({...f,title:e.target.value}))} placeholder="Book title" />
+          <Field label="Author" value={formRead.author} onChange={e => setFormRead(f=>({...f,author:e.target.value}))} placeholder="Author name" />
+          <Sel label="Genre" value={formRead.genre} onChange={e => setFormRead(f=>({...f,genre:e.target.value}))} options={GENRES} />
+          <Field label="Year" value={formRead.year} onChange={e => setFormRead(f=>({...f,year:e.target.value}))} placeholder="e.g. 2023" />
+          <Field label="Quick notes (optional)" value={formRead.notes} onChange={e => setFormRead(f=>({...f,notes:e.target.value}))} placeholder="Anything you remember…" as="textarea" />
+          <div style={{ display:"flex", gap:8, justifyContent:"flex-end" }}>
+            <Btn onClick={() => setShowAddRead(false)} variant="ghost">Cancel</Btn>
+            <Btn onClick={addReadBook} disabled={!formRead.title.trim()}>Add to shelf</Btn>
+          </div>
+        </Modal>
+      )}
+
+      {showAddToRead && (
+        <Modal title="Add to reading list" onClose={() => setShowAddToRead(false)}>
+          <Field label="Title" value={formToRead.title} onChange={e => setFormToRead(f=>({...f,title:e.target.value}))} placeholder="Book title" />
+          <Field label="Author" value={formToRead.author} onChange={e => setFormToRead(f=>({...f,author:e.target.value}))} placeholder="Author name" />
+          <Sel label="Genre" value={formToRead.genre} onChange={e => setFormToRead(f=>({...f,genre:e.target.value}))} options={GENRES} />
+          <div style={{ display:"flex", gap:8, justifyContent:"flex-end" }}>
+            <Btn onClick={() => setShowAddToRead(false)} variant="ghost">Cancel</Btn>
+            <Btn onClick={addToRead} disabled={!formToRead.title.trim()}>Add to list</Btn>
+          </div>
+        </Modal>
+      )}
+
+      {showReview && selectedBook && (
+        <Modal title={`Review: ${selectedBook.title}`} onClose={() => setShowReview(false)}>
+          <div style={{ marginBottom:16 }}>
+            <label style={labelStyle}>Rating</label>
+            <Stars value={reviewDraft.rating} onChange={v => setReviewDraft(r=>({...r,rating:v}))} />
+          </div>
+          <div style={{ marginBottom:10 }}>
+            <label style={labelStyle}>Your review</label>
+            <textarea
+              value={reviewDraft.body}
+              onChange={e => setReviewDraft(r=>({...r,body:e.target.value}))}
+              placeholder="What did you think? What stayed with you?"
+              style={{ ...inputStyle, minHeight:140 }}
+            />
+          </div>
+          <div style={{ marginBottom:18, display:"flex", alignItems:"center", gap:10 }}>
+            <Btn onClick={sparkReview} variant="ghost" disabled={aiLoading} style={{ fontSize:12 }}>
+              {aiLoading ? "Writing…" : "✦ Spark with AI"}
+            </Btn>
+            <span style={{ fontSize:11, color:"#444" }}>drafts from your notes</span>
+          </div>
+          <div style={{ display:"flex", gap:8, justifyContent:"flex-end" }}>
+            <Btn onClick={() => setShowReview(false)} variant="ghost">Cancel</Btn>
+            <Btn onClick={saveReview}>Save review</Btn>
+          </div>
+        </Modal>
+      )}
+
+      {toast && (
+        <div style={{
+          position:"fixed", bottom:"calc(24px + env(safe-area-inset-bottom,0px))",
+          left:"50%", transform:"translateX(-50%)",
+          background:"#1e1e1e", border:"1px solid #2a2a2a", borderRadius:10,
+          padding:"10px 20px", fontSize:13, color:"#F5F0E8",
+          boxShadow:"0 8px 24px rgba(0,0,0,0.6)", zIndex:200, whiteSpace:"nowrap"
+        }}>{toast}</div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
